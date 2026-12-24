@@ -183,6 +183,8 @@ protocol Habitat: AnyObject {
     var water: (top: V3, deep: V3) { get }
     /// where its light comes from
     var light: Light { get }
+    /// dressed for Christmas
+    var festive: Bool { get set }
 
     func step(dt: Float, t: Float, rng: inout RNG)
     func look(_ t: Float)
@@ -203,6 +205,7 @@ protocol Habitat: AnyObject {
 
 extension Habitat {
     var scale: Float { 1 }
+    var festive: Bool { get { false } set {} }
     var walkable: Bool { true }
     func current(_ t: Float) -> V3 { .zero }
     func set(_ knob: String, to value: Float) {}

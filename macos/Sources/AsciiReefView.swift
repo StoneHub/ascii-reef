@@ -169,7 +169,7 @@ public final class AsciiReefView: ScreenSaverView {
         // cheapest first: this runs on every frame until the music is decided
         guard !holdsMusic, !isThumbnail, Settings.music, isRealScreenSaver else { return }
         holdsMusic = true
-        Music.shared.acquire(volume: Settings.volume)
+        Music.shared.acquire(volume: Settings.volume, festive: Settings.isFestiveNow)
     }
 
     @objc private func saverWillStop(_ note: Notification) {
@@ -312,7 +312,9 @@ public final class AsciiReefView: ScreenSaverView {
             let all = AsciiReefView.live.allObjects.filter { !$0.dormant }.reduce(0) { $0 + $1.took }
             if all < 0.5 * period { AsciiReefView.apart = false }
         }
-        day.keep(scene, at: CACurrentMediaTime())
+        if day.keep(scene, at: CACurrentMediaTime(), holiday: Settings.holiday), holdsMusic {
+            Music.shared.update(volume: Settings.volume, festive: scene.clock.festive)
+        }
         (AsciiReefView.apart ? alone : AsciiReefView.together).async { [weak self] in
             let began = CACurrentMediaTime()
             scene.advance(Float(dt))
@@ -362,7 +364,7 @@ public final class AsciiReefView: ScreenSaverView {
                 if self.isAnimating && !self.holdsMusic {
                     self.startMusicIfWanted()
                 }
-                Music.shared.setVolume(Settings.volume)
+                Music.shared.update(volume: Settings.volume, festive: Settings.isFestiveNow)
             } else if self.holdsMusic {
                 self.holdsMusic = false
                 Music.shared.release()
