@@ -16,10 +16,8 @@ final class Reef: Habitat {
     private var lanes = SIMD2<Float>.zero
     var movers: [Mover] = []
     var festive = false
-    /// the lights that show in this frame: where, and what they throw on the water round them
-    private var glows: [(c: Int, r: Int, light: V3)] = []
-    static let bulbs: [V3] = [rgb(255, 48, 40), rgb(255, 176, 40), rgb(52, 214, 92), rgb(64, 132, 255), rgb(236, 84, 220)]
-    static let warm = rgb(255, 214, 130), pine = rgb(58, 138, 84), flake = rgb(226, 238, 255)
+    private var lights = FestiveLights()
+    static let pine = rgb(58, 138, 84)
     /// what the room is made of: half the width of the picture and its top at the anemone's depth, the eye there, the
     /// nearest the floor a walker has comes, and where each realm begins
     private let halfW: Float, top: Float, eye: V3, zFront: Float
@@ -301,29 +299,14 @@ final class Reef: Habitat {
         }
     }
 
-    /// How bright light `n` is: each breathes on its own over 6 to 12 seconds and never goes out.
-    private func twinkle(_ n: Int, _ time: Float) -> Float {
-        let w = lerp(0.52, 1.05, hash01(n, 71)), s = 0.5 + 0.5 * sin(time * w + TAU * hash01(n, 13))
-        return 0.45 + 0.55 * s * s
-    }
-
-    /// One light: two cells side by side, as cells are twice as tall as they are wide. `par`: colour, edge index, span count.
-    private func light(_ buf: CellBuffer, _ p: V3, _ hue: Int, _ l: Float, wide: Bool = true) {
-        let w = wide ? max(Int(grid.density.rounded()), 1) : 0
-        let span = Float(w + 1)
-        for k in 0...w {
-            buf.dot(V3(p.x + Float(k) - 0.5 * Float(w), p.y, p.z), mat: Mat.bulb, oid: 0, lum: l,
-                    par: V3(Float(hue), k == 0 ? 0 : k == w ? 2 : 1, span))
-        }
-    }
-
     private func drawLights(_ buf: CellBuffer, _ time: Float) {
-        glows.removeAll(keepingCapacity: true)
+        lights.begin()
         for (a, arm) in anemone.arms.enumerated() {
             for (j, k) in [11, 8, 5].enumerated() where j == 0 || (a + j) % 2 == 0 {
                 let q = arm.pos[k], n = a * 3 + j
                 let p = q + norm(cam.pos - q) * (arm.rad * 1.25)
-                light(buf, cam.project(p), (a * 2 + j) % Reef.bulbs.count, twinkle(n, time) * armFog(cam.project(q).z))
+                lights.place(buf, grid: grid, at: cam.project(p), hue: (a * 2 + j) % FestiveLights.bulbs.count,
+                             lum: FestiveLights.twinkle(n, time) * armFog(cam.project(q).z))
             }
         }
         for (f, c) in corals.enumerated() {
@@ -332,38 +315,20 @@ final class Reef: Habitat {
             for (i, t) in c.tips.enumerated() {
                 let q = swayed(t, c, time) + c.bend[ends + i] + V3(0, 0.02, 0.02)
                 let p = cam.project(q), n = 400 + 40 * f + i
-                if i == top { light(buf, cam.project(q + V3(0, 0.05, 0)), 9, 0.8 + 0.2 * twinkle(n, time), wide: false) }
-                else { light(buf, p, (i + f) % Reef.bulbs.count, twinkle(n, time) * cam.fog(p.z)) }
+                if i == top {
+                    lights.place(buf, grid: grid, at: cam.project(q + V3(0, 0.05, 0)), hue: 9,
+                                 lum: 0.8 + 0.2 * FestiveLights.twinkle(n, time), wide: false)
+                } else {
+                    lights.place(buf, grid: grid, at: p, hue: (i + f) % FestiveLights.bulbs.count,
+                                 lum: FestiveLights.twinkle(n, time) * cam.fog(p.z))
+                }
             }
         }
-    }
-
-    private func bulb(_ buf: CellBuffer, _ i: Int, _ c: Int, _ r: Int) -> Bool {
-        let p = buf.par[i], l = buf.lum[i], hue = Int(p.x + 0.5)
-        let star = hue == 9, col = star ? Reef.warm : Reef.bulbs[min(hue, Reef.bulbs.count - 1)]
-        let glint = !star && l > 0.90 && p.y == 0
-        buf.glyph[i] = (star || glint) ? ch("*") : ch("@")
-        // a hot core: towards white as it brightens
-        buf.color[i] = lerp(col, V3(repeating: 1), (glint ? 0.52 : 0.30) * smooth(0.68, 1, l)) * (0.58 + 0.62 * l)
-        // normalize halo energy so finer character grids keep the same visual bloom as default density
-        let norm = star ? Float(1) : min(1, 2 / max(p.z, 1))
-        glows.append((c, r, col * (l * norm * (star ? 0.34 : glint ? 0.22 : 0.17))))
-        return true
     }
 
     func finish(_ buf: CellBuffer, backdrop: inout [V3], t: Float) {
         guard festive else { return }
-        let d = grid.density, across = Int((5 * d).rounded(.up)), down = Int((2.5 * d).rounded(.up))
-        for g in glows {
-            for r in max(g.r - down, 0)...min(g.r + down, grid.rows - 1) {
-                for c in max(g.c - across, 0)...min(g.c + across, grid.cols - 1) {
-                    let x = Float(c - g.c) / (2.0 * d), y = Float(r - g.r) / d
-                    let w = exp(-0.5 * (x * x + y * y))
-                    let i = r * grid.cols + c
-                    backdrop[i] = pointwiseMin(backdrop[i] + g.light * w, V3(repeating: 0.42))
-                }
-            }
-        }
+        lights.halo(grid: grid, backdrop: &backdrop)
     }
 
     /// A cell of a sea fan: the stroke along its branch, or the knob at a tip, in the fan's own colour.
@@ -491,7 +456,7 @@ final class Reef: Habitat {
     }
 
     private func drawSnow(_ buf: CellBuffer, _ time: Float) {
-        let blue = festive ? Reef.flake : rgb(104, 160, 250)
+        let blue = festive ? FestiveLights.flake : rgb(104, 160, 250)
         for s in snow {
             let p = cam.project(s.p)
             if p.z < 0.6 { continue }
@@ -578,7 +543,7 @@ final class Reef: Habitat {
             return fan(buf, i)
 
         case Mat.bulb:
-            return bulb(buf, i, c, r)
+            return lights.resolve(buf, i, c, r)
 
         default:
             return false

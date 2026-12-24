@@ -33,8 +33,9 @@ public final class AsciiReefView: ScreenSaverView {
     private var options = Settings.options(for: .reef)
     private var choice = SceneChoice.random
     private var kind = SceneKind.reef
-    /// the scene a random choice came to, for as long as this run of the saver lasts
+    /// the scene a random choice came to, rotated every few minutes while idle
     private var drawn = AsciiReefView.anyScene()
+    private static let shuffleInterval: Float = 240
     private var stage: Stage?
     /// frames a second as chosen, 0 for as many as the display shows: those come from `pace`
     private var rate = 30
@@ -137,7 +138,10 @@ public final class AsciiReefView: ScreenSaverView {
         return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.loginwindow"
     }
 
-    private static func anyScene() -> SceneKind { SceneKind.shown.randomElement() ?? .reef }
+    private static func anyScene(except current: SceneKind? = nil) -> SceneKind {
+        let pool = SceneKind.shown.filter { $0 != current }
+        return (pool.isEmpty ? SceneKind.shown : pool).randomElement() ?? .reef
+    }
 
     private func readOptions() {
         // a view that is running takes the new pace as it is set
@@ -283,10 +287,15 @@ public final class AsciiReefView: ScreenSaverView {
             if holdsMusic || CACurrentMediaTime() > musicDeadline { musicPending = false }
         }
 
-        // a new scene when the grid changes, and now and then on a very long
-        // run, before its clock loses precision
+        // a new scene when the grid changes, every few minutes in Random mode,
+        // and now and then on a very long run, before its clock loses precision
         guard let resized = canvas.layout(charSize: charSize) else { return }
         let renderer = canvas.renderer
+        if choice == .random, !isThumbnail, (scene?.time ?? 0) >= AsciiReefView.shuffleInterval {
+            drawn = AsciiReefView.anyScene(except: kind)
+            kind = drawn
+            options = Settings.options(for: kind)
+        }
         if resized || scene == nil || scene?.cols != renderer.cols || scene?.rows != renderer.rows
             || scene?.kind != kind || scene?.hidden != options.hidden || (scene?.time ?? 0) > 6 * 3600 {
             scene = ReefScene(
